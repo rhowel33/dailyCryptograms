@@ -5,12 +5,17 @@ import { memo } from "react";
 type Props = {
   encChar: string; // single uppercase A-Z
   guess: string | undefined; // uppercase A-Z or undefined
+  // Shares its cipher letter with the tile under the cursor — highlighted so
+  // you can see every place that letter appears.
   selected: boolean;
+  // Is the cursor itself. Exactly one tile at a time, and the only one the
+  // view scrolls to, so it gets the stronger treatment of the two.
+  cursor: boolean;
   onSelect: () => void;
   index: number;
 };
 
-function TileImpl({ encChar, guess, selected, onSelect, index }: Props) {
+function TileImpl({ encChar, guess, selected, cursor, onSelect, index }: Props) {
   const showLetter = guess ?? "";
 
   // Intentionally no correct-vs-wrong visual differentiation on the guess
@@ -21,6 +26,8 @@ function TileImpl({ encChar, guess, selected, onSelect, index }: Props) {
       type="button"
       onClick={onSelect}
       data-tile-index={index}
+      data-cursor={cursor || undefined}
+      aria-current={cursor || undefined}
       aria-label={`Cipher letter ${encChar}, current guess ${showLetter || "empty"}`}
       // Size comes from --tile-*, which shrinks with the viewport so long
       // words wrap instead of pushing the page sideways. See globals.css.
@@ -30,12 +37,14 @@ function TileImpl({ encChar, guess, selected, onSelect, index }: Props) {
                   font-serif transition-shadow select-none
                   bg-[color:var(--tile-face)]
                   ${
-                    selected
+                    cursor
                       ? "border-[color:var(--tile-border-active)] shadow-md ring-2 ring-[color:var(--accent-ring)]"
-                      : "border-[color:var(--tile-border)]"
+                      : selected
+                        ? "border-[color:var(--tile-border-active)]"
+                        : "border-[color:var(--tile-border)]"
                   }`}
       style={{
-        boxShadow: selected
+        boxShadow: cursor
           ? "0 2px 0 var(--tile-shadow), 0 4px 8px rgba(0,0,0,0.18)"
           : "0 2px 0 var(--tile-edge)",
       }}

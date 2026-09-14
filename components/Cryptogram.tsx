@@ -320,25 +320,36 @@ export default function Cryptogram({
       // Anchor on the actual selected position, not the first occurrence of
       // selectedEnc — the same enc letter can appear in many positions.
       const startIdx = selectedIndex ?? -1;
-      let i = startIdx === -1 ? 0 : startIdx + direction;
-      for (let step = 0; step < letterTokens.length; step++) {
-        const wrapped = ((i % letterTokens.length) + letterTokens.length) % letterTokens.length;
-        const candidate = letterTokens[wrapped];
+      const first =
+        startIdx === -1
+          ? direction === 1
+            ? 0
+            : letterTokens.length - 1
+          : startIdx + direction;
+      // Every cell ahead of the cursor, in order. Deliberately stops at the end
+      // of the quote rather than wrapping to the other side: once the leftover
+      // empty cells are behind you, wrapping threw the cursor from the last
+      // line back to the first, and on a phone the view has to follow it —
+      // which is what made the page leap between top and bottom while typing.
+      const ahead: number[] = [];
+      for (let i = first; i >= 0 && i < letterTokens.length; i += direction) {
         // Skip tiles sharing the just-typed enc — `guess` here is the stale
         // pre-update value, so those tiles still look empty even though they
         // were just filled by propagation.
-        if (skipEnc !== undefined && candidate.ch === skipEnc) {
-          i += direction;
-          continue;
-        }
-        // Land on the next empty cell so typing a known word flows naturally.
-        if (!guess[candidate.ch]) {
-          setSelectedEnc(candidate.ch);
-          setSelectedIndex(candidate.index);
-          return;
-        }
-        i += direction;
+        if (skipEnc !== undefined && letterTokens[i].ch === skipEnc) continue;
+        ahead.push(i);
       }
+      // Prefer the next empty cell so typing a known word flows naturally.
+      const nextEmpty = ahead.find((i) => !guess[letterTokens[i].ch]);
+      // With nothing empty left ahead: after a keystroke (skipEnc is set) stay
+      // put, so the player keeps correcting the cell they chose rather than
+      // being marched onto an arbitrary neighbour. For deliberate navigation —
+      // an arrow key, or stepping off a locked hint — still move on, otherwise
+      // the cursor would have nowhere to go and typing would do nothing.
+      const target = nextEmpty ?? (skipEnc === undefined ? ahead[0] : undefined);
+      if (target === undefined) return;
+      setSelectedEnc(letterTokens[target].ch);
+      setSelectedIndex(letterTokens[target].index);
     },
     [tokens, selectedIndex, guess, puzzle]
   );
@@ -583,16 +594,24 @@ export default function Cryptogram({
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
+    let lastInset = 0;
     const update = () => {
       const covered = window.innerHeight - vv.height;
       const next = covered > 80 ? Math.round(covered) : 0;
       // Hysteresis. A collapsing URL bar nudges these numbers by a few pixels
       // at a time, and re-padding the page on every one of those is its own
       // kind of jitter — only react to a change the size of a keyboard.
-      setKeyboardInset((prev) => (Math.abs(prev - next) > 24 ? next : prev));
-      // The strip we have to work with just changed, so the cursor may now be
-      // behind the keyboard. Wait a frame for the padding to land first.
-      window.requestAnimationFrame(() => ensureCursorVisibleRef.current());
+      if (Math.abs(lastInset - next) <= 24) return;
+      const opened = lastInset === 0 && next > 0;
+      lastInset = next;
+      setKeyboardInset(next);
+      // Chase the cursor only when the keyboard actually appears and takes the
+      // bottom of the screen away. Doing it on every viewport change would let
+      // the URL bar sliding in and out drive the scroll position. Wait a frame
+      // for the new padding to land first.
+      if (opened) {
+        window.requestAnimationFrame(() => ensureCursorVisibleRef.current());
+      }
     };
     update();
     // `resize` only fires when the keyboard or zoom changes the visible strip;
@@ -861,6 +880,7 @@ export default function Cryptogram({
                     encChar={enc}
                     guess={g}
                     selected={selectedEnc === enc}
+                    cursor={selectedIndex === tok.index}
                     index={tok.index}
                     onSelect={() => {
                       setSelectedEnc(enc);
