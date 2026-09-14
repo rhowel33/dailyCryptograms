@@ -86,12 +86,14 @@ export default function WinModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4"
       style={{ background: "var(--modal-overlay)" }}
       onClick={onClose}
     >
+      {/* Caps at the viewport and scrolls internally so a long quote plus the
+          buttons stay reachable on a short phone screen. */}
       <div
-        className="max-w-xl rounded-lg p-6 sm:p-8 shadow-xl
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto rounded-lg p-6 shadow-xl sm:p-8
                    bg-[color:var(--modal-bg)] text-[color:var(--modal-text)]"
         onClick={(e) => e.stopPropagation()}
       >

@@ -1,9 +1,20 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Daily Cryptograms",
   description: "A new cipher quote every day. Decode it letter by letter.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  // Chrome/Android shrinks the layout viewport when the on-screen keyboard
+  // opens, so the puzzle stays scrollable above it instead of being covered.
+  // iOS ignores this; Cryptogram pads for the keyboard via visualViewport.
+  interactiveWidget: "resizes-content",
+  // Deliberately no maximumScale/userScalable — pinch-zoom stays available
+  // for anyone who needs to enlarge the cipher labels.
 };
 
 // Applies the saved theme to <html> before paint to avoid a flash of the

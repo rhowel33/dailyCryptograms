@@ -50,7 +50,8 @@ export default function ThemePicker() {
         <select
           value={mounted ? theme : "light"}
           onChange={(e) => handleThemeChange(e.target.value as ThemeKey)}
-          className="rounded border px-2 py-1 text-sm
+          // text-base below `sm` keeps iOS from zooming the page on focus.
+          className="rounded border px-2 py-1.5 text-base sm:text-sm
                      bg-[color:var(--secondary-bg)]
                      text-[color:var(--ink)]
                      border-[color:var(--secondary-border)]
@@ -71,7 +72,7 @@ export default function ThemePicker() {
               type="color"
               value={custom.bg}
               onChange={(e) => handleColorChange("bg", e.target.value)}
-              className="h-6 w-8 cursor-pointer rounded border bg-transparent p-0
+              className="h-8 w-10 cursor-pointer rounded border bg-transparent p-0 sm:h-6 sm:w-8
                          border-[color:var(--ink-soft)]"
               aria-label="Background color"
             />
@@ -82,7 +83,7 @@ export default function ThemePicker() {
               type="color"
               value={custom.tile}
               onChange={(e) => handleColorChange("tile", e.target.value)}
-              className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
+              className="h-8 w-10 cursor-pointer rounded border-0 bg-transparent p-0 sm:h-6 sm:w-8"
               aria-label="Tile color"
             />
           </label>

@@ -10,7 +10,7 @@ type Props = {
   index: number;
 };
 
-function TileImpl({ encChar, guess, selected, onSelect }: Props) {
+function TileImpl({ encChar, guess, selected, onSelect, index }: Props) {
   const showLetter = guess ?? "";
 
   // Intentionally no correct-vs-wrong visual differentiation on the guess
@@ -20,9 +20,13 @@ function TileImpl({ encChar, guess, selected, onSelect }: Props) {
     <button
       type="button"
       onClick={onSelect}
+      data-tile-index={index}
       aria-label={`Cipher letter ${encChar}, current guess ${showLetter || "empty"}`}
-      className={`relative flex h-14 w-10 sm:h-16 sm:w-12 flex-col items-center justify-between
-                  rounded-md border-2 px-1 pb-1 pt-2
+      // Size comes from --tile-*, which shrinks with the viewport so long
+      // words wrap instead of pushing the page sideways. See globals.css.
+      className={`relative flex h-[var(--tile-h)] w-[var(--tile-w)] flex-col
+                  items-center justify-between rounded-md border-2
+                  px-0.5 pb-0.5 pt-1 sm:px-1 sm:pb-1 sm:pt-2
                   font-serif transition-shadow select-none
                   bg-[color:var(--tile-face)]
                   ${
@@ -37,12 +41,12 @@ function TileImpl({ encChar, guess, selected, onSelect }: Props) {
       }}
     >
       <span
-        className="text-xl sm:text-2xl font-semibold leading-none text-[color:var(--tile-text)]"
+        className="text-[length:var(--tile-font)] font-semibold leading-none text-[color:var(--tile-text)]"
         key={`${encChar}-${showLetter}`}
       >
         {showLetter || " "}
       </span>
-      <span className="text-[10px] sm:text-xs uppercase tracking-wider text-[color:var(--tile-label)]">
+      <span className="text-[length:var(--tile-label-font)] uppercase leading-none tracking-wider text-[color:var(--tile-label)]">
         {encChar}
       </span>
     </button>

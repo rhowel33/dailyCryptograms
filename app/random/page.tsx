@@ -6,7 +6,7 @@ import Cryptogram from "@/components/Cryptogram";
 // the "pick if absent, resume if present" branch.
 export default function RandomPage() {
   return (
-    <main className="min-h-screen w-full px-4 py-8 sm:py-12">
+    <main className="min-h-screen w-full px-3 py-8 sm:px-4 sm:py-12">
       <Cryptogram randomMode />
     </main>
   );

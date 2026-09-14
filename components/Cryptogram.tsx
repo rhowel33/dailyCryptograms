@@ -43,6 +43,12 @@ type Props = {
 // new random pick clobbers the previous random's saved progress, by design.
 const RANDOM_DATE_KEY = "random";
 
+// The hidden field that summons the device keyboard always holds this single
+// character. Android soft keyboards don't reliably report a backspace against
+// an empty field, so we keep something in it and read "the value got shorter"
+// as a delete. It is never visible to the player.
+const NATIVE_INPUT_SENTINEL = "\u00a0";
+
 type Token =
   | { kind: "letter"; ch: string; index: number } // ch is uppercase encrypted A-Z
   | { kind: "punct"; ch: string }
@@ -117,11 +123,57 @@ export default function Cryptogram({
     "checking" | "released" | "locked"
   >(isArchive ? "checking" : "released");
   const winShownRef = useRef(false);
+  // Hidden text field whose only job is to raise the phone's own keyboard:
+  // focusing it on a tile tap is what makes the OS keyboard slide up. Every
+  // keystroke it receives is intercepted and routed through handleKey.
+  const nativeInputRef = useRef<HTMLInputElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  // True when touch is the *primary* pointer — i.e. the device has a real
+  // on-screen keyboard worth summoning instead of our painted one. A laptop
+  // with a touchscreen reports `fine` and keeps the desktop behaviour.
+  const [touchInput, setTouchInput] = useState(false);
+  // Focus on the hidden field stands in for "the OS keyboard is up"; while it
+  // is, the in-app keyboard is unmounted so the quote gets that space back.
+  const [nativeKeyboardOpen, setNativeKeyboardOpen] = useState(false);
+  const blurTimerRef = useRef<number | null>(null);
+  // Slice of the viewport currently hidden behind the OS keyboard (iOS only —
+  // Android gets the same result from `interactive-widget=resizes-content`).
+  const [keyboardInset, setKeyboardInset] = useState(0);
 
   // Load streak on mount and prune unreachable past-daily progress entries.
   useEffect(() => {
     setStreak(loadStreak());
     pruneStaleProgress(localDateKey());
+  }, []);
+
+  // Decide once (and on change, e.g. a tablet gaining a trackpad) whether to
+  // hand typing over to the device keyboard.
+  useEffect(() => {
+    const mq = window.matchMedia("(pointer: coarse)");
+    const update = () => setTouchInput(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  // iOS lays the OS keyboard over the page instead of shrinking it, so measure
+  // the covered strip and pad the bottom by that much. On Android the layout
+  // viewport has already resized and this stays 0.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      const covered = window.innerHeight - vv.height - vv.offsetTop;
+      // Ignore small deltas — a collapsing URL bar moves these numbers too.
+      setKeyboardInset(covered > 80 ? Math.round(covered) : 0);
+    };
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
   }, []);
 
   // Record a solve into the streak when the daily puzzle is solved.
@@ -387,7 +439,12 @@ export default function Cryptogram({
     const onKeyDown = (e: KeyboardEvent) => {
       if (showWin) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Letters and backspace aimed at the hidden field are handled by its own
+      // input listener below; taking them here too would apply them twice
+      // (relevant on a tablet with a paired hardware keyboard).
+      const fromNativeInput = e.target === nativeInputRef.current;
       if (e.key === "Backspace") {
+        if (fromNativeInput) return;
         e.preventDefault();
         handleKey("BACKSPACE");
       } else if (e.key === "ArrowRight" || e.key === "Tab") {
@@ -397,6 +454,7 @@ export default function Cryptogram({
         e.preventDefault();
         advanceSelection(-1);
       } else if (/^[a-zA-Z]$/.test(e.key)) {
+        if (fromNativeInput) return;
         e.preventDefault();
         handleKey(e.key);
       }
@@ -404,6 +462,111 @@ export default function Cryptogram({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleKey, advanceSelection, showWin]);
+
+  // Put the hidden field back to just the sentinel, caret at the end, so the
+  // next keystroke is measured against a known-length value.
+  const resetNativeInput = useCallback(() => {
+    const el = nativeInputRef.current;
+    if (!el) return;
+    el.value = NATIVE_INPUT_SENTINEL;
+    try {
+      el.setSelectionRange(
+        NATIVE_INPUT_SENTINEL.length,
+        NATIVE_INPUT_SENTINEL.length
+      );
+    } catch {
+      // Some browsers reject setSelectionRange while the field is detached.
+    }
+  }, []);
+
+  // Raise the device keyboard. Only on touch-primary devices — on a desktop
+  // the global keydown listener above already handles typing, and stealing
+  // focus there would just hide the in-app keyboard for no reason.
+  const focusNativeInput = useCallback(() => {
+    if (!touchInput) return;
+    const el = nativeInputRef.current;
+    if (!el) return;
+    resetNativeInput();
+    // preventScroll stops iOS from yanking the page toward the hidden field.
+    el.focus({ preventScroll: true });
+  }, [touchInput, resetNativeInput]);
+
+  // Drive handleKey from the hidden field's value rather than its key events:
+  // soft keyboards are unreliable there (Android reports keyCode 229 for every
+  // letter and often no keydown at all for backspace).
+  useEffect(() => {
+    const el = nativeInputRef.current;
+    if (!el) return;
+    const onInput = () => {
+      const value = el.value;
+      if (value.length < NATIVE_INPUT_SENTINEL.length) {
+        handleKey("BACKSPACE");
+      } else if (value.length > NATIVE_INPUT_SENTINEL.length) {
+        // Last letter only: a soft keyboard sends one character per event, and
+        // a swipe-typed burst would otherwise all pile into the same tile.
+        const ch = value.split(NATIVE_INPUT_SENTINEL).join("").slice(-1);
+        if (/^[a-zA-Z]$/.test(ch)) handleKey(ch);
+      }
+      resetNativeInput();
+    };
+    el.addEventListener("input", onInput);
+    return () => el.removeEventListener("input", onInput);
+  }, [handleKey, resetNativeInput]);
+
+  const handleNativeFocus = useCallback(() => {
+    if (blurTimerRef.current !== null) {
+      window.clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+    setNativeKeyboardOpen(true);
+  }, []);
+
+  // Tapping a different tile blurs and re-focuses the field inside one gesture.
+  // Deferring the "closed" state keeps the in-app keyboard from flashing back
+  // in (and shoving the quote around) between those two events.
+  const handleNativeBlur = useCallback(() => {
+    if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = window.setTimeout(() => {
+      blurTimerRef.current = null;
+      setNativeKeyboardOpen(false);
+    }, 200);
+  }, []);
+
+  // Dismiss the device keyboard on a solve so the win modal gets the screen.
+  useEffect(() => {
+    if (showWin) nativeInputRef.current?.blur();
+  }, [showWin]);
+
+  // Android leaves the field focused when the player swipes the OS keyboard
+  // away, which would strand them with no keyboard at all. The layout viewport
+  // growing back by a keyboard's worth is the tell (see `interactiveWidget` in
+  // layout.tsx); drop focus so the in-app keyboard returns. iOS blurs the field
+  // on dismiss by itself, so this never fires there.
+  useEffect(() => {
+    if (!nativeKeyboardOpen) return;
+    let minHeight = window.innerHeight;
+    const onResize = () => {
+      const h = window.innerHeight;
+      if (h < minHeight) {
+        minHeight = h;
+        return;
+      }
+      // A collapsing URL bar moves this by ~60px, so stay well clear of that.
+      if (h - minHeight > 80) nativeInputRef.current?.blur();
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [nativeKeyboardOpen]);
+
+  // Follow the cursor as typing walks through the quote — without this the
+  // active tile slides behind the keyboard partway through a long puzzle.
+  useEffect(() => {
+    if (!nativeKeyboardOpen || selectedIndex === null) return;
+    const el = gridRef.current?.querySelector(
+      `[data-tile-index="${selectedIndex}"]`
+    );
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [nativeKeyboardOpen, selectedIndex]);
 
   const flashHintNote = useCallback((msg: string) => {
     setHintNote(msg);
@@ -416,12 +579,16 @@ export default function Cryptogram({
     }, 2500);
   }, []);
 
-  // Clean up the hint-note timer on unmount.
+  // Clean up pending timers on unmount.
   useEffect(
     () => () => {
       if (hintNoteTimerRef.current !== null) {
         window.clearTimeout(hintNoteTimerRef.current);
         hintNoteTimerRef.current = null;
+      }
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
       }
     },
     []
@@ -539,7 +706,16 @@ export default function Cryptogram({
   }
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div
+      className="mx-auto max-w-4xl"
+      // iOS draws its keyboard over the page; pad by the covered height so the
+      // bottom of a long quote can still be scrolled into view.
+      style={
+        nativeKeyboardOpen && keyboardInset > 0
+          ? { paddingBottom: keyboardInset }
+          : undefined
+      }
+    >
       <header className="mb-6 text-center">
         <div className="flex justify-end mb-2">
           <ThemePicker />
@@ -584,7 +760,7 @@ export default function Cryptogram({
         <button
           type="button"
           onClick={handleHint}
-          className="rounded border px-3 py-1.5 font-semibold
+          className="rounded border px-3 py-2 font-semibold
                      border-[color:var(--accent-border)]
                      bg-[color:var(--accent-bg)]
                      text-[color:var(--accent)]
@@ -599,7 +775,7 @@ export default function Cryptogram({
         <button
           type="button"
           onClick={handleClear}
-          className="rounded border px-3 py-1.5
+          className="rounded border px-3 py-2
                      border-[color:var(--secondary-border)]
                      bg-[color:var(--secondary-bg)]
                      text-[color:var(--ink)]
@@ -610,7 +786,7 @@ export default function Cryptogram({
         <button
           type="button"
           onClick={handleRandom}
-          className="rounded border px-3 py-1.5
+          className="rounded border px-3 py-2
                      border-[color:var(--secondary-border)]
                      bg-[color:var(--secondary-bg)]
                      text-[color:var(--ink)]
@@ -620,15 +796,24 @@ export default function Cryptogram({
         </button>
       </div>
 
-      <div className="flex flex-wrap justify-center gap-x-4 gap-y-3">
+      <div
+        ref={gridRef}
+        className="flex flex-wrap justify-center gap-x-[var(--word-gap)] gap-y-[var(--row-gap)]"
+      >
         {words.map((word, wi) => (
-          <div key={wi} className="flex gap-1">
+          // `flex-wrap` + `max-w-full`: a word wider than the screen (the
+          // corpus reaches 16 letters) breaks onto a second row of tiles
+          // instead of pushing the page into horizontal scrolling.
+          <div
+            key={wi}
+            className="flex max-w-full flex-wrap justify-center gap-[var(--tile-gap)]"
+          >
             {word.map((tok, ti) => {
               if (tok.kind === "punct") {
                 return (
                   <div
                     key={ti}
-                    className="flex h-14 sm:h-16 items-end pb-2 font-serif text-2xl text-[color:var(--punct)]"
+                    className="flex h-[var(--tile-h)] items-end pb-1 font-serif text-[length:var(--punct-font)] leading-none text-[color:var(--punct)] sm:pb-2"
                   >
                     {tok.ch}
                   </div>
@@ -647,6 +832,7 @@ export default function Cryptogram({
                     onSelect={() => {
                       setSelectedEnc(enc);
                       setSelectedIndex(tok.index);
+                      focusNativeInput();
                     }}
                   />
                 );
@@ -657,11 +843,39 @@ export default function Cryptogram({
         ))}
       </div>
 
-      <Keyboard onKey={handleKey} usedGuesses={usedGuesses} />
+      {/* Sits inside the viewport (not off-page) so focusing it can't scroll
+          the document, is invisible but still focusable, and carries a 16px
+          font because anything smaller makes iOS zoom in on focus. */}
+      <input
+        ref={nativeInputRef}
+        type="text"
+        inputMode="text"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="characters"
+        spellCheck={false}
+        tabIndex={-1}
+        aria-label="Type a letter for the selected tile"
+        defaultValue={NATIVE_INPUT_SENTINEL}
+        onFocus={handleNativeFocus}
+        onBlur={handleNativeBlur}
+        className="pointer-events-none fixed left-1/2 top-0 h-px w-px border-0 p-0 opacity-0"
+        style={{
+          fontSize: 16,
+          caretColor: "transparent",
+          background: "transparent",
+        }}
+      />
+
+      {/* The painted keyboard steps aside while the device's own is up. */}
+      {!nativeKeyboardOpen && (
+        <Keyboard onKey={handleKey} usedGuesses={usedGuesses} />
+      )}
 
       <p className="mt-6 text-center text-xs text-[color:var(--ink-soft)]">
-        Click a tile, then type the letter you think it stands for. Same letter
-        always maps to the same letter throughout the quote.
+        {touchInput ? "Tap" : "Click"} a tile, then type the letter you think
+        it stands for. Same letter always maps to the same letter throughout the
+        quote.
       </p>
 
       {showWin && (

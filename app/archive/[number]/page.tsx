@@ -18,7 +18,7 @@ export default async function ArchivePage({
   if (!Number.isInteger(n) || n < 1 || n > quotes.length) notFound();
   if (!isPuzzleReleased(n, new Date(), 1)) notFound();
   return (
-    <main className="min-h-screen w-full px-4 py-8 sm:py-12">
+    <main className="min-h-screen w-full px-3 py-8 sm:px-4 sm:py-12">
       <Cryptogram puzzleNumber={n} />
     </main>
   );

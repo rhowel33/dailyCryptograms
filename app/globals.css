@@ -131,12 +131,54 @@
   --secondary-border: #a37536;
 }
 
+/* ---------------------------------------------------------------------------
+   Geometry. Tiles and keys are fluid below the desktop breakpoint so a long
+   word (the corpus tops out at 16 letters) fits the width of a phone instead
+   of forcing the page to scroll sideways. Each clamp tops out at the original
+   desktop size, so nothing changes on a wide screen.
+   --------------------------------------------------------------------------- */
+:root {
+  --tile-w: clamp(1.875rem, 8.2vw, 3rem);
+  --tile-h: max(2.625rem, calc(var(--tile-w) * 1.35));
+  --tile-gap: clamp(0.125rem, 0.7vw, 0.25rem);
+  --tile-font: clamp(1rem, 4.2vw, 1.5rem);
+  --tile-label-font: clamp(0.5rem, 2vw, 0.75rem);
+  --punct-font: clamp(1.05rem, 4.4vw, 1.5rem);
+
+  /* Between words, and between wrapped rows of tiles. */
+  --word-gap: clamp(0.5rem, 2.6vw, 1rem);
+  --row-gap: clamp(0.5rem, 2vw, 0.75rem);
+
+  --key-w: clamp(1.5rem, 8vw, 2.25rem);
+  --key-h: clamp(2.5rem, 11vw, 2.75rem);
+  --key-gap: clamp(0.125rem, 1vw, 0.375rem);
+}
+
 html,
 body {
   background: var(--bg);
   color: var(--ink);
   font-family: Georgia, "Times New Roman", serif;
   -webkit-font-smoothing: antialiased;
+  /* Stop iOS from inflating text in the tall, narrow tile columns. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Nothing in the app is meant to scroll horizontally; a stray overflow would
+   read as a bug on a phone, where there is no scrollbar to explain it. */
+body {
+  overflow-x: hidden;
+}
+
+/* Kill the 300ms double-tap-to-zoom delay and the grey flash on tap so the
+   tiles and keys feel like a native keypad. */
+button,
+a,
+select,
+label {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 @keyframes pop {
