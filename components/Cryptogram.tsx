@@ -156,26 +156,6 @@ export default function Cryptogram({
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  // iOS lays the OS keyboard over the page instead of shrinking it, so measure
-  // the covered strip and pad the bottom by that much. On Android the layout
-  // viewport has already resized and this stays 0.
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const update = () => {
-      const covered = window.innerHeight - vv.height - vv.offsetTop;
-      // Ignore small deltas — a collapsing URL bar moves these numbers too.
-      setKeyboardInset(covered > 80 ? Math.round(covered) : 0);
-    };
-    update();
-    vv.addEventListener("resize", update);
-    vv.addEventListener("scroll", update);
-    return () => {
-      vv.removeEventListener("resize", update);
-      vv.removeEventListener("scroll", update);
-    };
-  }, []);
-
   // Record a solve into the streak when the daily puzzle is solved.
   // Archive puzzles (dateKey starts with "archive-") never affect the streak.
   useEffect(() => {
@@ -558,15 +538,68 @@ export default function Cryptogram({
     return () => window.removeEventListener("resize", onResize);
   }, [nativeKeyboardOpen]);
 
-  // Follow the cursor as typing walks through the quote — without this the
-  // active tile slides behind the keyboard partway through a long puzzle.
-  useEffect(() => {
+  // Keep the cursor reachable above the OS keyboard. Deliberately a no-op
+  // whenever the active tile is already comfortably in view: re-centring on
+  // every keystroke is what made typing feel jittery, and it is at its worst
+  // when a letter propagates across the quote and the cursor jumps a long way.
+  const ensureCursorVisible = useCallback(() => {
     if (!nativeKeyboardOpen || selectedIndex === null) return;
-    const el = gridRef.current?.querySelector(
+    const el = gridRef.current?.querySelector<HTMLElement>(
       `[data-tile-index="${selectedIndex}"]`
     );
-    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    // The strip left visible by the keyboard, in the same coordinate space as
+    // getBoundingClientRect (pinch-zoom aside, offsetTop is 0).
+    const vv = window.visualViewport;
+    const bandTop = vv ? vv.offsetTop : 0;
+    const bandHeight = vv ? vv.height : window.innerHeight;
+    // Breathing room at each edge, so a tile that is only just visible still
+    // counts as needing a nudge — but never more than a sixth of a short strip.
+    const margin = Math.min(rect.height, bandHeight / 6);
+    const inView =
+      rect.top >= bandTop + margin &&
+      rect.bottom <= bandTop + bandHeight - margin;
+    if (inView) return;
+    // Park it a third of the way down the strip, and do it instantly: a smooth
+    // scroll gets cut off by the next keystroke, which is the stutter itself.
+    window.scrollBy(0, Math.round(rect.top - (bandTop + bandHeight / 3)));
   }, [nativeKeyboardOpen, selectedIndex]);
+
+  // Held in a ref so the visualViewport listener below can call the current
+  // version without re-subscribing on every cursor move.
+  const ensureCursorVisibleRef = useRef(ensureCursorVisible);
+  useEffect(() => {
+    ensureCursorVisibleRef.current = ensureCursorVisible;
+  });
+
+  useEffect(() => {
+    ensureCursorVisible();
+  }, [ensureCursorVisible]);
+
+  // iOS lays the OS keyboard over the page instead of shrinking it, so measure
+  // the covered strip and pad the bottom by that much. On Android the layout
+  // viewport has already resized and this stays 0.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      const covered = window.innerHeight - vv.height;
+      const next = covered > 80 ? Math.round(covered) : 0;
+      // Hysteresis. A collapsing URL bar nudges these numbers by a few pixels
+      // at a time, and re-padding the page on every one of those is its own
+      // kind of jitter — only react to a change the size of a keyboard.
+      setKeyboardInset((prev) => (Math.abs(prev - next) > 24 ? next : prev));
+      // The strip we have to work with just changed, so the cursor may now be
+      // behind the keyboard. Wait a frame for the padding to land first.
+      window.requestAnimationFrame(() => ensureCursorVisibleRef.current());
+    };
+    update();
+    // `resize` only fires when the keyboard or zoom changes the visible strip;
+    // `scroll` fires continuously while the page moves, so it is not used here.
+    vv.addEventListener("resize", update);
+    return () => vv.removeEventListener("resize", update);
+  }, []);
 
   const flashHintNote = useCallback((msg: string) => {
     setHintNote(msg);
