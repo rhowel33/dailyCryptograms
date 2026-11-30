@@ -30,6 +30,8 @@ import {
   recordSolve,
   type StreakData,
 } from "@/lib/streak";
+import { track, trackDailyActive } from "@/lib/metrics";
+import type { Mode } from "@/lib/metrics-schema";
 
 type Props = {
   // When provided, render that archive puzzle instead of today's daily.
@@ -91,6 +93,7 @@ export default function Cryptogram({
 }: Props = {}) {
   const isArchive = puzzleNumber !== undefined;
   const isRandom = randomMode;
+  const mode: Mode = isArchive ? "archive" : isRandom ? "random" : "daily";
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
   const [guess, setGuess] = useState<Record<string, string>>({}); // enc -> guessed plain
   const [hints, setHints] = useState(0);
@@ -123,6 +126,9 @@ export default function Cryptogram({
     "checking" | "released" | "locked"
   >(isArchive ? "checking" : "released");
   const winShownRef = useRef(false);
+  // Whether this puzzle's "start" has already been reported (in this or an
+  // earlier session), so a reload mid-solve isn't counted as a new attempt.
+  const startTrackedRef = useRef(false);
   // Hidden text field whose only job is to raise the phone's own keyboard:
   // focusing it on a tile tap is what makes the OS keyboard slide up. Every
   // keystroke it receives is intercepted and routed through handleKey.
@@ -161,7 +167,10 @@ export default function Cryptogram({
   useEffect(() => {
     if (!puzzle || isArchive || !solved) return;
     if (puzzle.dateKey !== localDateKey()) return;
-    setStreak(recordSolve(puzzle.dateKey));
+    const alreadyRecorded = loadStreak().lastSolvedDate === puzzle.dateKey;
+    const next = recordSolve(puzzle.dateKey);
+    setStreak(next);
+    if (!alreadyRecorded) track({ type: "streak", streak: next.current });
   }, [puzzle, isArchive, solved]);
 
   // On mount (or when puzzleNumber/randomMode changes): load the puzzle and
@@ -215,6 +224,11 @@ export default function Cryptogram({
       setHintedEncs(new Set(saved.hintedEncs ?? []));
       winShownRef.current = saved.solved ?? false;
     }
+    startTrackedRef.current =
+      !!saved && (saved.startedAt != null || saved.solved === true);
+    const viewMode: Mode = isArchive ? "archive" : isRandom ? "random" : "daily";
+    trackDailyActive(viewMode);
+    track({ type: "view", mode: viewMode });
   }, [puzzleNumber, isArchive, isRandom]);
 
   // Roll over to the next day's puzzle automatically at local midnight.
@@ -245,6 +259,8 @@ export default function Cryptogram({
           setHintedEncs(new Set(saved.hintedEncs ?? []));
           winShownRef.current = saved.solved;
         }
+        startTrackedRef.current =
+          !!saved && (saved.startedAt != null || saved.solved === true);
       }
     }, msUntilLocalMidnight() + 500);
     return () => window.clearTimeout(t);
@@ -276,6 +292,13 @@ export default function Cryptogram({
     return set;
   }, [puzzle]);
 
+  // Report the first real interaction with a puzzle (typed letter or hint).
+  useEffect(() => {
+    if (!puzzle || startedAt === null || startTrackedRef.current) return;
+    startTrackedRef.current = true;
+    track({ type: "start", mode, puzzle: puzzle.number });
+  }, [puzzle, startedAt, mode]);
+
   // Detect win.
   useEffect(() => {
     if (!puzzle) return;
@@ -297,8 +320,15 @@ export default function Cryptogram({
         if (startedAt === null) return null;
         return Date.now() - startedAt;
       });
+      track({
+        type: "solve",
+        mode,
+        puzzle: puzzle.number,
+        hints,
+        durationMs: startedAt === null ? null : Date.now() - startedAt,
+      });
     }
-  }, [guess, encLettersInPuzzle, puzzle, startedAt]);
+  }, [guess, encLettersInPuzzle, puzzle, startedAt, mode, hints]);
 
   const tokens = useMemo(() => (puzzle ? tokenize(puzzle.encrypted) : []), [puzzle]);
   const words = useMemo(() => groupIntoWords(tokens), [tokens]);
@@ -665,6 +695,7 @@ export default function Cryptogram({
         return next;
       });
       setHints((h) => h + 1);
+      track({ type: "hint", mode, puzzle: puzzle.number });
       setHintedEncs((prev) => {
         const next = new Set(prev);
         next.add(enc);
@@ -685,10 +716,11 @@ export default function Cryptogram({
     }
     if (!unsolved.length) return;
     revealEnc(unsolved[Math.floor(Math.random() * unsolved.length)]);
-  }, [puzzle, selectedEnc, guess, encLettersInPuzzle, hintedEncs, flashHintNote]);
+  }, [puzzle, selectedEnc, guess, encLettersInPuzzle, hintedEncs, flashHintNote, mode]);
 
   const handleClear = useCallback(() => {
     if (!confirm("Clear all your guesses?")) return;
+    track({ type: "clear", mode });
     // Hinted letters were paid for and stay locked — preserve them across
     // a clear. Hint counter is also preserved (we never call setHints here).
     setGuess((prev) => {
@@ -702,7 +734,7 @@ export default function Cryptogram({
     setSelectedIndex(null);
     setStartedAt(null);
     setDurationMs(null);
-  }, [hintedEncs]);
+  }, [hintedEncs, mode]);
 
   // Jump to a random puzzle through the /random route. Picks any number in
   // the corpus except (a) the next year of upcoming dailies — no spoilers —
@@ -719,6 +751,7 @@ export default function Cryptogram({
     }
     const pick = pickRandomPuzzleNumber(exclude);
     if (pick === null) return;
+    track({ type: "random", mode });
     clearProgress(RANDOM_DATE_KEY);
     saveCurrentRandom(pick);
     if (window.location.pathname === "/random") {
@@ -726,7 +759,7 @@ export default function Cryptogram({
     } else {
       window.location.href = "/random";
     }
-  }, [isArchive, isRandom, puzzleNumber]);
+  }, [isArchive, isRandom, puzzleNumber, mode]);
 
   if (isArchive && archiveStatus === "locked") {
     return (

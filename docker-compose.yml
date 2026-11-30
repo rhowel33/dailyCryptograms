@@ -4,13 +4,20 @@ services:
     ports:
       - "4567:3000"
     restart: unless-stopped
+    environment:
+      # Required to read /api/stats; the endpoint 404s when unset. Put the
+      # value in a .env file next to this one (e.g. METRICS_TOKEN=some-long-random-string).
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    volumes:
+      # Aggregate usage counters (metrics.json). The only thing the app writes.
+      - metrics-data:/data
     # Cap resources so a runaway request can't impact the host. Next.js
     # standalone runs comfortably well under these limits for a static-ish app.
     mem_limit: 512m
     mem_reservation: 128m
     cpus: 1.0
     # Hardening: drop unneeded capabilities, prevent privilege escalation,
-    # and keep the rootfs read-only. The app writes nothing to disk at runtime.
+    # and keep the rootfs read-only. The only runtime writes go to the metrics volume.
     cap_drop:
       - ALL
     security_opt:
@@ -19,3 +26,6 @@ services:
     # /tmp needs to stay writable for Node's internal scratch use.
     tmpfs:
       - /tmp
+
+volumes:
+  metrics-data:

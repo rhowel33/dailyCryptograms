@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { Quote } from "@/lib/quotes";
+import { track } from "@/lib/metrics";
 
 type Props = {
   quote: Quote;
@@ -70,6 +71,7 @@ export default function WinModal({
     if (nav?.share) {
       try {
         await nav.share({ title: `Daily Cryptograms #${puzzleNumber}`, text });
+        track({ type: "share", method: "native" });
         return;
       } catch {
         // user cancelled or share failed — fall through to clipboard
@@ -77,6 +79,7 @@ export default function WinModal({
     }
     try {
       await nav?.clipboard?.writeText(text);
+      if (nav?.clipboard) track({ type: "share", method: "clipboard" });
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {

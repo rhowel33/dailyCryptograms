@@ -24,6 +24,12 @@ ENV HOSTNAME=0.0.0.0
 COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 
+# Usage metrics (aggregate counters only) are persisted here. The directory
+# is created owned by `node` so a named volume mounted over it inherits that
+# ownership and stays writable despite the read-only rootfs.
+ENV METRICS_DIR=/data
+RUN mkdir -p /data && chown node:node /data
+
 USER node
 
 EXPOSE 3000
