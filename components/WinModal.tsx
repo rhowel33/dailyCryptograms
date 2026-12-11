@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { Quote } from "@/lib/quotes";
-import { track } from "@/lib/metrics";
+import { track, SHARE_REF_PARAM, SHARE_REF_VALUE } from "@/lib/metrics";
 
 type Props = {
   quote: Quote;
@@ -41,7 +41,9 @@ function buildShareText(
   hints: number,
   durationMs: number | null
 ): string {
-  const url = `${SHARE_DOMAIN}/archive/${puzzleNumber}`;
+  // The ref tag lets the stats count visits that came from a share; the page
+  // strips it from the address bar on arrival.
+  const url = `${SHARE_DOMAIN}/archive/${puzzleNumber}?${SHARE_REF_PARAM}=${SHARE_REF_VALUE}`;
   const time = durationMs !== null ? formatDuration(durationMs) : "—";
   const hintLabel = hints === 1 ? "hint" : "hints";
   return `Daily Cryptograms #${puzzleNumber}: ${time}, ${hints} ${hintLabel}\n${url}`;

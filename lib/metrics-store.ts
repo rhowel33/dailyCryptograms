@@ -11,6 +11,7 @@ import path from "node:path";
 import { localDateKey, puzzleNumberForDate } from "./daily";
 import { quotes } from "./quotes";
 import { MODES, type MetricEvent, type Mode } from "./metrics-schema";
+import { classifyReferrer, SOURCE_KINDS, type SourceKind } from "./referrers";
 
 type Counters = Record<string, number>;
 
@@ -41,6 +42,13 @@ const FLUSH_DELAY_MS = 5_000;
 // Solves longer than this are almost always a tab left open overnight; they
 // still count as solves but are left out of the average-time figures.
 const MAX_TIMED_SOLVE_MS = 2 * 60 * 60 * 1000;
+
+// Distinct referring sites tracked per day. Past this, new sites are lumped
+// into OVERFLOW_REFERRER so forged requests can't grow the file without bound.
+const MAX_REFERRERS_PER_DAY = 50;
+const OVERFLOW_REFERRER = "(more sites)";
+// How many referring sites the report lists.
+const TOP_REFERRERS = 50;
 
 export const HINT_BUCKETS = ["0", "1", "2", "3", "4", "5+"] as const;
 export const TIME_BUCKETS = [
@@ -233,6 +241,25 @@ export function recordEvent(event: MetricEvent, now: Date = new Date()): boolean
     case "streak":
       inc(`streak.${streakBucket(event.streak)}`);
       break;
+    case "source": {
+      if (event.shared) {
+        inc("src.shared");
+      } else if (event.host === null) {
+        inc("src.direct");
+      } else {
+        const ref = classifyReferrer(event.host);
+        if (!ref) return false; // the site itself, or not a valid host
+        inc(`src.${ref.kind}`);
+        // Key shape: ref.<kind>.<name>. Kinds never contain dots; names may.
+        let key = `ref.${ref.kind}.${ref.name}`;
+        if (!(key in day)) {
+          const distinct = Object.keys(day).filter((k) => k.startsWith("ref.")).length;
+          if (distinct >= MAX_REFERRERS_PER_DAY) key = `ref.other.${OVERFLOW_REFERRER}`;
+        }
+        inc(key);
+      }
+      break;
+    }
   }
   scheduleFlush(state);
   return true;
@@ -245,6 +272,20 @@ type ByMode = Record<Mode, number>;
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const pct = (num: number, den: number) => (den > 0 ? round1((num / den) * 100) : null);
+
+function topReferrers(c: Counters) {
+  const rows: { site: string; kind: string; visits: number }[] = [];
+  for (const [key, visits] of Object.entries(c)) {
+    if (!key.startsWith("ref.")) continue;
+    const rest = key.slice(4);
+    const dot = rest.indexOf(".");
+    if (dot < 0) continue;
+    rows.push({ site: rest.slice(dot + 1), kind: rest.slice(0, dot), visits });
+  }
+  return rows
+    .sort((a, b) => b.visits - a.visits || a.site.localeCompare(b.site))
+    .slice(0, TOP_REFERRERS);
+}
 
 function summarizeCounters(c: Counters) {
   const get = (k: string) => c[k] ?? 0;
@@ -282,6 +323,12 @@ function summarizeCounters(c: Counters) {
     clears: byMode("clear"),
     randomPuzzleClicks: byMode("random"),
     shares: { native: get("share.native"), clipboard: get("share.clipboard") },
+    // Counted once per browser tab session, so one person can add several
+    // visits a day (unlike visitors.active).
+    visitSources: Object.fromEntries(
+      SOURCE_KINDS.map((k) => [k, get(`src.${k}`)])
+    ) as Record<SourceKind, number>,
+    topReferrers: topReferrers(c),
   };
 }
 

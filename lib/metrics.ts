@@ -64,3 +64,50 @@ export function trackDailyActive(mode: Mode): void {
     // storage disabled — skip
   }
 }
+
+// Set once this tab has reported where the visit came from. sessionStorage is
+// per tab and cleared when it closes, so reloads and moving between puzzles
+// don't count as new visits, but coming back another time does.
+const SOURCE_KEY = "dc-metrics-source";
+// Added to links made by the Share button (see WinModal).
+export const SHARE_REF_PARAM = "ref";
+export const SHARE_REF_VALUE = "share";
+
+/**
+ * Report where this visit came from: a Share-button link, another site
+ * (hostname only), or nowhere (direct). Also strips ?ref=share from the
+ * address bar so a bookmark or re-share of the page doesn't carry it.
+ */
+export function trackSource(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    const shared = url.searchParams.get(SHARE_REF_PARAM) === SHARE_REF_VALUE;
+    if (shared) {
+      url.searchParams.delete(SHARE_REF_PARAM);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        url.pathname + url.search + url.hash
+      );
+    }
+
+    const ss = window.sessionStorage;
+    if (ss.getItem(SOURCE_KEY)) return;
+    ss.setItem(SOURCE_KEY, "1");
+
+    let host: string | null = null;
+    if (!shared && document.referrer) {
+      try {
+        host = new URL(document.referrer).hostname || null;
+      } catch {
+        host = null;
+      }
+      // A new tab opened from a link on this site: not a new arrival.
+      if (host === window.location.hostname) return;
+    }
+    track({ type: "source", shared, host });
+  } catch {
+    // storage disabled — skip
+  }
+}

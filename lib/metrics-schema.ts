@@ -4,6 +4,8 @@
 // fingerprints. The server only ever turns these into aggregate counters
 // (see lib/metrics-store.ts) and never stores the raw events.
 
+import { MAX_HOST_LENGTH } from "./referrers";
+
 export const MODES = ["daily", "archive", "random"] as const;
 export type Mode = (typeof MODES)[number];
 
@@ -11,6 +13,11 @@ export const SHARE_METHODS = ["native", "clipboard"] as const;
 export type ShareMethod = (typeof SHARE_METHODS)[number];
 
 export type MetricEvent =
+  // Where a visit came from, sent once per browser tab session. `shared` is
+  // true when the visitor followed a link from the Share button (?ref=share);
+  // otherwise `host` is the referring site's hostname, or null when there was
+  // no referrer (typed URL, bookmark, link opened from most apps).
+  | { type: "source"; shared: boolean; host: string | null }
   // Sent at most once per browser per local day. `isNew` is true the first
   // time a browser ever reports in; `touch` is a phone/tablet-style device.
   | { type: "active"; mode: Mode; isNew: boolean; touch: boolean }
@@ -84,6 +91,15 @@ export function parseEvent(raw: unknown): MetricEvent | null {
       )
         return null;
       return { type: "share", method: raw.method as ShareMethod };
+    case "source": {
+      if (typeof raw.shared !== "boolean") return null;
+      const h = raw.host;
+      if (h !== null && (typeof h !== "string" || h.length > MAX_HOST_LENGTH)) {
+        return null;
+      }
+      // A shared link's referrer is irrelevant (usually empty anyway).
+      return { type: "source", shared: raw.shared, host: raw.shared ? null : h };
+    }
     case "streak":
       if (!isCount(raw.streak, 100_000)) return null;
       return { type: "streak", streak: raw.streak };

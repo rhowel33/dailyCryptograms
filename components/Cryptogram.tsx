@@ -30,7 +30,7 @@ import {
   recordSolve,
   type StreakData,
 } from "@/lib/streak";
-import { track, trackDailyActive } from "@/lib/metrics";
+import { track, trackDailyActive, trackSource } from "@/lib/metrics";
 import type { Mode } from "@/lib/metrics-schema";
 
 type Props = {
@@ -228,6 +228,7 @@ export default function Cryptogram({
       !!saved && (saved.startedAt != null || saved.solved === true);
     const viewMode: Mode = isArchive ? "archive" : isRandom ? "random" : "daily";
     trackDailyActive(viewMode);
+    trackSource();
     track({ type: "view", mode: viewMode });
   }, [puzzleNumber, isArchive, isRandom]);
 
